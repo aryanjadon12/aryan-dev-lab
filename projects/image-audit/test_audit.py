@@ -1,0 +1,44 @@
+import csv
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+from audit import inspect_images
+
+
+class ImageAuditTests(unittest.TestCase):
+    def test_dimensions_corrupt_files_and_sort_order(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            Image.new("RGB", (120, 100)).save(root / "a.png")
+            Image.new("RGB", (40, 100)).save(root / "b.jpg")
+            (root / "c.png").write_bytes(b"not a PNG")
+            (root / "ignore.txt").write_text("not an image")
+            rows = list(inspect_images(root, 100, 100))
+            self.assertEqual([r["file"] for r in rows], ["a.png", "b.jpg", "c.png"])
+            self.assertEqual([r["status"] for r in rows], ["ok", "small", "unreadable"])
+            self.assertEqual((rows[0]["width"], rows[0]["height"]), (120, 100))
+
+    def test_cli_csv_and_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            Image.new("RGB", (90, 90)).save(root / "square.png")
+            report = root / "audit.csv"
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(root), "--min-width", "90", "--min-height", "90",
+                       "--out", str(report)]
+            subprocess.run(command, check=True, capture_output=True)
+            with report.open(newline="", encoding="utf-8") as handle:
+                row = next(csv.DictReader(handle))
+                self.assertEqual(row["status"], "ok")
+                self.assertEqual(row["format"], "PNG")
+            before = report.read_bytes()
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertEqual(report.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
