@@ -9,7 +9,7 @@ EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tiff", ".tif", ".bmp"}
 FIELDS = ("file", "width", "height", "format", "bytes", "status")
 
 
-def inspect_images(root: Path, min_width: int, min_height: int):
+def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int | None = None):
     """Yield a report row for each image, including unreadable files."""
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
@@ -23,8 +23,12 @@ def inspect_images(root: Path, min_width: int, min_height: int):
                 image = ImageOps.exif_transpose(original)
                 image.load()
                 width, height = image.size
-                row.update(width=width, height=height,
-                           status="ok" if width >= min_width and height >= min_height else "small")
+                flags = []
+                if width < min_width or height < min_height:
+                    flags.append("small")
+                if max_bytes is not None and row["bytes"] > max_bytes:
+                    flags.append("large")
+                row.update(width=width, height=height, status=";".join(flags) or "ok")
         except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
             pass
         yield row
@@ -35,15 +39,18 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--min-width", type=int, default=1080)
     parser.add_argument("--min-height", type=int, default=1080)
+    parser.add_argument("--max-bytes", type=int, help="Flag readable images larger than this byte limit")
     parser.add_argument("--out", type=Path, default=Path("audit.csv"))
     args = parser.parse_args()
     if not args.directory.is_dir():
         parser.error("directory must exist")
     if min(args.min_width, args.min_height) < 1:
         parser.error("minimum dimensions must be positive")
+    if args.max_bytes is not None and args.max_bytes < 1:
+        parser.error("maximum file size must be positive")
     if args.out.suffix.lower() != ".csv":
         parser.error("output must be a CSV file")
-    rows = list(inspect_images(args.directory, args.min_width, args.min_height))
+    rows = list(inspect_images(args.directory, args.min_width, args.min_height, args.max_bytes))
     # Exclusive creation prevents overwriting any existing file.
     try:
         with args.out.open("x", newline="", encoding="utf-8") as handle:

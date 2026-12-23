@@ -22,6 +22,33 @@ class ImageAuditTests(unittest.TestCase):
             self.assertEqual([r["status"] for r in rows], ["ok", "small", "unreadable"])
             self.assertEqual((rows[0]["width"], rows[0]["height"]), (120, 100))
 
+    def test_max_bytes_boundary_and_combined_flags(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "sample.png"
+            Image.new("RGB", (32, 32)).save(path)
+            size = path.stat().st_size
+            self.assertEqual(next(inspect_images(root, 32, 32, size))["status"], "ok")
+            self.assertEqual(next(inspect_images(root, 32, 32, size - 1))["status"], "large")
+            self.assertEqual(next(inspect_images(root, 33, 32, size - 1))["status"],
+                             "small;large")
+            self.assertEqual(next(inspect_images(root, 33, 32))["status"], "small")
+
+    def test_cli_size_limit_and_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            Image.new("RGB", (32, 32)).save(root / "sample.png")
+            report = root / "audit.csv"
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(root), "--min-width", "32", "--min-height", "32",
+                       "--out", str(report), "--max-bytes"]
+            invalid = subprocess.run(command + ["0"], capture_output=True, text=True)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertFalse(report.exists())
+            subprocess.run(command + ["1"], check=True, capture_output=True)
+            with report.open(newline="", encoding="utf-8") as handle:
+                self.assertEqual(next(csv.DictReader(handle))["status"], "large")
+
     def test_cli_csv_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
