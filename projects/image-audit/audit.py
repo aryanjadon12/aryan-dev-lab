@@ -9,7 +9,8 @@ EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tiff", ".tif", ".bmp"}
 FIELDS = ("file", "width", "height", "format", "bytes", "status")
 
 
-def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int | None = None):
+def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int | None = None,
+                   require_transparent_png: bool = False):
     """Yield a report row for each image, including unreadable files."""
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
@@ -28,6 +29,16 @@ def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int |
                     flags.append("small")
                 if max_bytes is not None and row["bytes"] > max_bytes:
                     flags.append("large")
+                if require_transparent_png:
+                    if path.suffix.lower() != ".png" or original.format != "PNG":
+                        flags.append("not-png")
+                    else:
+                        # RGBA conversion also handles palette and tRNS transparency.
+                        low, high = image.convert("RGBA").getchannel("A").getextrema()
+                        if high == 0:
+                            flags.append("empty")
+                        elif low == 255:
+                            flags.append("opaque")
                 row.update(width=width, height=height, status=";".join(flags) or "ok")
         except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
             pass
@@ -40,6 +51,8 @@ def main():
     parser.add_argument("--min-width", type=int, default=1080)
     parser.add_argument("--min-height", type=int, default=1080)
     parser.add_argument("--max-bytes", type=int, help="Flag readable images larger than this byte limit")
+    parser.add_argument("--require-transparent-png", action="store_true",
+                        help="Flag non-PNG, fully opaque or fully transparent images")
     parser.add_argument("--out", type=Path, default=Path("audit.csv"))
     args = parser.parse_args()
     if not args.directory.is_dir():
@@ -50,7 +63,8 @@ def main():
         parser.error("maximum file size must be positive")
     if args.out.suffix.lower() != ".csv":
         parser.error("output must be a CSV file")
-    rows = list(inspect_images(args.directory, args.min_width, args.min_height, args.max_bytes))
+    rows = list(inspect_images(args.directory, args.min_width, args.min_height, args.max_bytes,
+                               args.require_transparent_png))
     # Exclusive creation prevents overwriting any existing file.
     try:
         with args.out.open("x", newline="", encoding="utf-8") as handle:

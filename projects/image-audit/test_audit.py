@@ -49,6 +49,56 @@ class ImageAuditTests(unittest.TestCase):
             with report.open(newline="", encoding="utf-8") as handle:
                 self.assertEqual(next(csv.DictReader(handle))["status"], "large")
 
+    def test_transparent_png_checks_and_default_behavior(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            Image.new("RGB", (32, 32)).save(root / "rgb.png")
+            Image.new("RGBA", (32, 32), (0, 0, 0, 255)).save(root / "opaque.png")
+            cutout = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+            cutout.paste((255, 100, 0, 255), (8, 8, 24, 24))
+            cutout.save(root / "cutout.PNG")
+            Image.new("RGBA", (32, 32), (0, 0, 0, 0)).save(root / "empty.png")
+            Image.new("RGB", (32, 32)).save(root / "wrong.png", format="JPEG")
+            cutout.save(root / "wrong.jpg", format="PNG")
+            Image.new("RGB", (32, 32)).save(root / "normal.jpg")
+            (root / "corrupt.png").write_bytes(b"invalid")
+            rows = list(inspect_images(root, 32, 32, require_transparent_png=True))
+            self.assertEqual({r["file"]: r["status"] for r in rows}, {
+                "rgb.png": "opaque", "opaque.png": "opaque", "cutout.PNG": "ok",
+                "empty.png": "empty", "wrong.png": "not-png",
+                "wrong.jpg": "not-png", "normal.jpg": "not-png",
+                "corrupt.png": "unreadable",
+            })
+            default = {r["file"]: r["status"] for r in inspect_images(root, 32, 32)}
+            self.assertEqual(default["rgb.png"], "ok")
+            self.assertEqual(default["empty.png"], "ok")
+            self.assertEqual(default["normal.jpg"], "ok")
+            self.assertEqual(next(r["status"] for r in
+                                  inspect_images(root, 33, 32, 1, True)
+                                  if r["file"] == "rgb.png"), "small;large;opaque")
+
+    def test_indexed_png_transparency(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            palette = Image.new("P", (32, 32), 0)
+            palette.putpalette([0, 0, 0, 255, 0, 0] + [0] * 762)
+            palette.paste(1, (8, 8, 24, 24))
+            palette.save(root / "palette.png", transparency=0)
+            row = next(inspect_images(root, 32, 32, require_transparent_png=True))
+            self.assertEqual(row["status"], "ok")
+
+    def test_cli_transparency_flag(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            Image.new("RGB", (32, 32)).save(root / "flat.png")
+            report = root / "audit.csv"
+            subprocess.run([sys.executable, str(Path(__file__).with_name("audit.py")),
+                            str(root), "--min-width", "32", "--min-height", "32",
+                            "--require-transparent-png", "--out", str(report)],
+                           check=True, capture_output=True)
+            with report.open(newline="", encoding="utf-8") as handle:
+                self.assertEqual(next(csv.DictReader(handle))["status"], "opaque")
+
     def test_cli_csv_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
