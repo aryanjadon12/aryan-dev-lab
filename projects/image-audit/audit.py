@@ -45,6 +45,32 @@ def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int |
         yield row
 
 
+def compare_delivery(source_root: Path, rows):
+    """Match audited exports to expected relative PNG filenames, without modifying either folder."""
+    expected = {}
+    for path in sorted(source_root.rglob("*")):
+        if path.is_file() and path.suffix.lower() in EXTENSIONS:
+            name = path.relative_to(source_root).with_suffix(".png").as_posix()
+            expected[name] = expected.get(name, 0) + 1
+
+    observed = {row["file"]: dict(row) for row in rows}
+    for name in sorted(expected.keys() | observed.keys()):
+        flags = []
+        if name in observed:
+            row = observed[name]
+            if row["status"] != "ok":
+                flags.extend(row["status"].split(";"))
+            if name not in expected:
+                flags.append("unexpected")
+        else:
+            row = dict(file=name, width="", height="", format="", bytes="")
+            flags.append("missing")
+        if expected.get(name, 0) > 1:
+            flags.append("ambiguous-source")
+        row["status"] = ";".join(flags) or "ok"
+        yield row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -53,10 +79,18 @@ def main():
     parser.add_argument("--max-bytes", type=int, help="Flag readable images larger than this byte limit")
     parser.add_argument("--require-transparent-png", action="store_true",
                         help="Flag non-PNG, fully opaque or fully transparent images")
+    parser.add_argument("--source", type=Path,
+                        help="Compare exports with the PNG filenames expected from this source folder")
     parser.add_argument("--out", type=Path, default=Path("audit.csv"))
     args = parser.parse_args()
     if not args.directory.is_dir():
         parser.error("directory must exist")
+    if args.source is not None:
+        if not args.source.is_dir():
+            parser.error("source directory must exist")
+        source, delivery = args.source.resolve(), args.directory.resolve()
+        if source == delivery or source in delivery.parents or delivery in source.parents:
+            parser.error("source and export directories must be separate and non-overlapping")
     if min(args.min_width, args.min_height) < 1:
         parser.error("minimum dimensions must be positive")
     if args.max_bytes is not None and args.max_bytes < 1:
@@ -65,6 +99,9 @@ def main():
         parser.error("output must be a CSV file")
     rows = list(inspect_images(args.directory, args.min_width, args.min_height, args.max_bytes,
                                args.require_transparent_png))
+    export_count = len(rows)
+    if args.source is not None:
+        rows = list(compare_delivery(args.source, rows))
     # Exclusive creation prevents overwriting any existing file.
     try:
         with args.out.open("x", newline="", encoding="utf-8") as handle:
@@ -73,7 +110,10 @@ def main():
             writer.writerows(rows)
     except FileExistsError:
         parser.error("output already exists; choose another filename")
-    print(f"Checked {len(rows)} images. Report: {args.out}")
+    if args.source is not None:
+        print(f"Checked {export_count} exports; {len(rows)} report rows. Report: {args.out}")
+    else:
+        print(f"Checked {len(rows)} images. Report: {args.out}")
 
 
 if __name__ == "__main__":

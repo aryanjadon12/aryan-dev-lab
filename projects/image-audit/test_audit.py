@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from PIL import Image
-from audit import inspect_images
+from audit import compare_delivery, inspect_images
 
 
 class ImageAuditTests(unittest.TestCase):
@@ -98,6 +98,60 @@ class ImageAuditTests(unittest.TestCase):
                            check=True, capture_output=True)
             with report.open(newline="", encoding="utf-8") as handle:
                 self.assertEqual(next(csv.DictReader(handle))["status"], "opaque")
+
+    def test_equal_counts_do_not_mean_matching_delivery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, exports = Path(temp) / "source", Path(temp) / "exports"
+            for root in (source, exports):
+                (root / "hat").mkdir(parents=True)
+            (source / "shirt").mkdir()
+            Image.new("RGB", (32, 32)).save(source / "hat/front.jpg")
+            Image.new("RGB", (32, 32)).save(source / "shirt/front.jpg")
+            Image.new("RGB", (32, 32)).save(exports / "hat/front.png")
+            Image.new("RGB", (32, 32)).save(exports / "extra.png")
+            rows = list(compare_delivery(source, inspect_images(exports, 32, 32)))
+            self.assertEqual([(r["file"], r["status"]) for r in rows], [
+                ("extra.png", "unexpected"), ("hat/front.png", "ok"),
+                ("shirt/front.png", "missing"),
+            ])
+            self.assertEqual(rows[-1]["width"], "")
+
+    def test_delivery_exact_match_and_ambiguous_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, exports = Path(temp) / "source", Path(temp) / "exports"
+            source.mkdir()
+            exports.mkdir()
+            Image.new("RGB", (32, 32)).save(source / "front.jpg")
+            Image.new("RGB", (32, 32)).save(exports / "front.png")
+            row = next(compare_delivery(source, inspect_images(exports, 32, 32)))
+            self.assertEqual(row["status"], "ok")
+            Image.new("RGB", (32, 32)).save(source / "front.bmp")
+            row = next(compare_delivery(source, inspect_images(exports, 32, 32, 1)))
+            self.assertEqual(row["status"], "large;ambiguous-source")
+            (exports / "front.png").unlink()
+            row = next(compare_delivery(source, inspect_images(exports, 32, 32)))
+            self.assertEqual(row["status"], "missing;ambiguous-source")
+
+    def test_cli_source_comparison_and_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, exports = root / "source", root / "exports"
+            source.mkdir()
+            exports.mkdir()
+            Image.new("RGB", (32, 32)).save(source / "original.jpg")
+            Image.new("RGB", (32, 32)).save(exports / "extra.png")
+            report = root / "audit.csv"
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(exports), "--min-width", "32", "--min-height", "32",
+                       "--out", str(report), "--source"]
+            for invalid in (root / "absent", root, exports):
+                self.assertNotEqual(subprocess.run(command + [str(invalid)],
+                                                   capture_output=True).returncode, 0)
+                self.assertFalse(report.exists())
+            subprocess.run(command + [str(source)], check=True, capture_output=True)
+            with report.open(newline="", encoding="utf-8") as handle:
+                self.assertEqual([(r["file"], r["status"]) for r in csv.DictReader(handle)],
+                                 [("extra.png", "unexpected"), ("original.png", "missing")])
 
     def test_cli_csv_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:
