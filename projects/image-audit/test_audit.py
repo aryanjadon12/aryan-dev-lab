@@ -153,6 +153,80 @@ class ImageAuditTests(unittest.TestCase):
                 self.assertEqual([(r["file"], r["status"]) for r in csv.DictReader(handle)],
                                  [("extra.png", "unexpected"), ("original.png", "missing")])
 
+    def test_source_size_matching_is_opt_in_and_combines_flags(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, exports = Path(temp) / "source", Path(temp) / "exports"
+            source.mkdir()
+            exports.mkdir()
+            Image.new("RGB", (80, 60)).save(source / "matching.jpg")
+            Image.new("RGB", (80, 60)).save(exports / "matching.png")
+            Image.new("RGB", (80, 60)).save(source / "resized.jpg")
+            Image.new("RGB", (40, 40)).save(exports / "resized.png")
+            rows = list(inspect_images(exports, 32, 32))
+            self.assertEqual([r["status"] for r in compare_delivery(source, rows)],
+                             ["ok", "ok"])
+            self.assertEqual([r["status"] for r in compare_delivery(source, rows, True)],
+                             ["ok", "size-mismatch"])
+            rows = list(inspect_images(exports, 50, 50))
+            self.assertEqual([r["status"] for r in compare_delivery(source, rows, True)],
+                             ["ok", "small;size-mismatch"])
+
+    def test_source_size_comparison_uses_displayed_orientation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, exports = Path(temp) / "source", Path(temp) / "exports"
+            source.mkdir()
+            exports.mkdir()
+            image = Image.new("RGB", (80, 60))
+            exif = image.getexif()
+            exif[274] = 6  # Rotate 90 degrees clockwise when displayed.
+            image.save(source / "rotated.jpg", exif=exif)
+            Image.new("RGB", (60, 80)).save(exports / "rotated.png")
+            row = next(compare_delivery(source, inspect_images(exports, 32, 32), True))
+            self.assertEqual(row["status"], "ok")
+            Image.new("RGB", (80, 60)).save(exports / "rotated.png")
+            row = next(compare_delivery(source, inspect_images(exports, 32, 32), True))
+            self.assertEqual(row["status"], "size-mismatch")
+
+    def test_source_size_unreadable_and_ambiguous_pairs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, exports = Path(temp) / "source", Path(temp) / "exports"
+            source.mkdir()
+            exports.mkdir()
+            (source / "bad.jpg").write_bytes(b"invalid")
+            Image.new("RGB", (32, 32)).save(exports / "bad.png")
+            Image.new("RGB", (80, 60)).save(source / "ambiguous.jpg")
+            Image.new("RGB", (60, 80)).save(source / "ambiguous.webp")
+            Image.new("RGB", (32, 32)).save(exports / "ambiguous.png")
+            Image.new("RGB", (32, 32)).save(source / "missing.jpg")
+            Image.new("RGB", (32, 32)).save(exports / "extra.png")
+            Image.new("RGB", (80, 60)).save(source / "corrupt.jpg")
+            (exports / "corrupt.png").write_bytes(b"invalid")
+            rows = compare_delivery(source, inspect_images(exports, 32, 32), True)
+            self.assertEqual({r["file"]: r["status"] for r in rows}, {
+                "ambiguous.png": "ambiguous-source", "bad.png": "unreadable-source",
+                "corrupt.png": "unreadable", "extra.png": "unexpected", "missing.png": "missing",
+            })
+
+    def test_cli_match_source_size_requires_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, exports = root / "source", root / "exports"
+            source.mkdir()
+            exports.mkdir()
+            Image.new("RGB", (80, 60)).save(source / "test.jpg")
+            Image.new("RGB", (40, 40)).save(exports / "test.png")
+            report = root / "audit.csv"
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(exports), "--min-width", "32", "--min-height", "32",
+                       "--out", str(report), "--match-source-size"]
+            invalid = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn("requires --source", invalid.stderr)
+            self.assertFalse(report.exists())
+            subprocess.run(command + ["--source", str(source)], check=True, capture_output=True)
+            with report.open(newline="", encoding="utf-8") as handle:
+                self.assertEqual(next(csv.DictReader(handle))["status"], "size-mismatch")
+
     def test_cli_csv_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

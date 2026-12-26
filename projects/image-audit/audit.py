@@ -45,13 +45,13 @@ def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int |
         yield row
 
 
-def compare_delivery(source_root: Path, rows):
-    """Match audited exports to expected relative PNG filenames, without modifying either folder."""
+def compare_delivery(source_root: Path, rows, match_source_size: bool = False):
+    """Match expected PNG filenames and optionally compare displayed source dimensions."""
     expected = {}
     for path in sorted(source_root.rglob("*")):
         if path.is_file() and path.suffix.lower() in EXTENSIONS:
             name = path.relative_to(source_root).with_suffix(".png").as_posix()
-            expected[name] = expected.get(name, 0) + 1
+            expected.setdefault(name, []).append(path)
 
     observed = {row["file"]: dict(row) for row in rows}
     for name in sorted(expected.keys() | observed.keys()):
@@ -65,8 +65,18 @@ def compare_delivery(source_root: Path, rows):
         else:
             row = dict(file=name, width="", height="", format="", bytes="")
             flags.append("missing")
-        if expected.get(name, 0) > 1:
+        sources = expected.get(name, [])
+        if len(sources) > 1:
             flags.append("ambiguous-source")
+        elif match_source_size and sources and name in observed and "unreadable" not in flags:
+            try:
+                with Image.open(sources[0]) as original:
+                    source = ImageOps.exif_transpose(original)
+                    source.load()
+                    if source.size != (row["width"], row["height"]):
+                        flags.append("size-mismatch")
+            except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
+                flags.append("unreadable-source")
         row["status"] = ";".join(flags) or "ok"
         yield row
 
@@ -81,10 +91,14 @@ def main():
                         help="Flag non-PNG, fully opaque or fully transparent images")
     parser.add_argument("--source", type=Path,
                         help="Compare exports with the PNG filenames expected from this source folder")
+    parser.add_argument("--match-source-size", action="store_true",
+                        help="Compare displayed dimensions with each uniquely matched source (requires --source)")
     parser.add_argument("--out", type=Path, default=Path("audit.csv"))
     args = parser.parse_args()
     if not args.directory.is_dir():
         parser.error("directory must exist")
+    if args.match_source_size and args.source is None:
+        parser.error("--match-source-size requires --source")
     if args.source is not None:
         if not args.source.is_dir():
             parser.error("source directory must exist")
@@ -101,7 +115,7 @@ def main():
                                args.require_transparent_png))
     export_count = len(rows)
     if args.source is not None:
-        rows = list(compare_delivery(args.source, rows))
+        rows = list(compare_delivery(args.source, rows, args.match_source_size))
     # Exclusive creation prevents overwriting any existing file.
     try:
         with args.out.open("x", newline="", encoding="utf-8") as handle:

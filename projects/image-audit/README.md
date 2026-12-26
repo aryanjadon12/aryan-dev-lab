@@ -12,6 +12,7 @@ python audit.py ./images --min-width 1080 --min-height 1080 --out audit.csv
 python audit.py ./images --max-bytes 5000000 --out upload-check.csv
 python audit.py ./exports --require-transparent-png --out cutout-check.csv
 python audit.py ./exports --source ./originals --require-transparent-png --out delivery-check.csv
+python audit.py ./exports --source ./originals --match-source-size --out size-check.csv
 python -m unittest -v
 ```
 
@@ -31,7 +32,11 @@ For a PNG delivery, use `--source ./originals` to compare the export folder with
 - `unexpected`: an audited export has no corresponding expected filename.
 - `ambiguous-source`: multiple originals, such as `front.jpg` and `front.webp`, map to the same expected export. Resolve the naming before delivery rather than guessing which file to use.
 
-The existing per-file checks still apply and their flags combine with these delivery flags. Source files are only enumerated by filename; this option does not decode them, verify that matching files show the same subject, or compare source dimensions. Use `--require-transparent-png` as well to check actual PNG encoding and alpha. With no source folder specified, the original one-folder audit is unchanged.
+The existing per-file checks still apply and their flags combine with these delivery flags. By default, source files are only enumerated by filename. This does not verify that matching files show the same subject or compare source dimensions. Use `--require-transparent-png` as well to check actual PNG encoding and alpha. With no source folder specified, the original one-folder audit is unchanged.
+
+### Preserve source dimensions
+
+Add `--match-source-size` alongside `--source` when the delivery must retain the originals' width and height. The audit compares decoded, displayed dimensions after EXIF orientation is applied on both sides. A uniquely matched, readable pair with different dimensions is flagged `size-mismatch`, even if the export passes the minimum dimension checks. If the matched source cannot be decoded, the export is flagged `unreadable-source`. Missing, unexpected, ambiguous or unreadable exports are not compared. Other flags are preserved. This option is not a visual similarity or image-quality check.
 
 ## Practice
 
@@ -39,6 +44,7 @@ The existing per-file checks still apply and their flags combine with these deli
 2. Explain why the size check uses `>` rather than `>=`, and try adding a human-friendly megabyte input (1 MB = 1,000,000 bytes). Write a test that checks exactly at the limit.
 3. Predict the status of a fully opaque RGBA image, a solid subject on a transparent canvas, and a completely transparent PNG. Explain why having an alpha channel is not sufficient.
 4. Explain why two folders can have the same number of images but still be an incomplete delivery. Try comparing relative paths using sets; why would comparing only the filename stem be unsafe?
-5. Compare the output with three images you created yourself.
+5. Explain why a 1200 × 1200 export can pass a 1080 × 1080 minimum but fail against a 2000 × 1500 source. Then try the dimension check on a synthetic image pair.
+6. Compare the output with three images you created yourself.
 
-Development note: implementation, improvements and tests have been developed with AI assistance for learning. 
+Development note: implementation, improvements and tests have been developed with AI assistance for learning.
