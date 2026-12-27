@@ -1,6 +1,7 @@
 """Inspect image batches without changing the input files."""
 import argparse
 import csv
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -93,6 +94,8 @@ def main():
                         help="Compare exports with the PNG filenames expected from this source folder")
     parser.add_argument("--match-source-size", action="store_true",
                         help="Compare displayed dimensions with each uniquely matched source (requires --source)")
+    parser.add_argument("--fail-on-issues", action="store_true",
+                        help="Exit 1 after writing the report if any row is flagged or there are no rows")
     parser.add_argument("--out", type=Path, default=Path("audit.csv"))
     args = parser.parse_args()
     if not args.directory.is_dir():
@@ -128,7 +131,16 @@ def main():
         print(f"Checked {export_count} exports; {len(rows)} report rows. Report: {args.out}")
     else:
         print(f"Checked {len(rows)} images. Report: {args.out}")
+    if args.fail_on_issues:
+        flagged_count = sum(row["status"] != "ok" for row in rows)
+        if not rows:
+            print("Audit failed: no image report rows.", file=sys.stderr)
+            return 1
+        if flagged_count:
+            print(f"Audit failed: {flagged_count} flagged report row(s).", file=sys.stderr)
+            return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

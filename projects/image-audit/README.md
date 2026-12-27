@@ -13,6 +13,7 @@ python audit.py ./images --max-bytes 5000000 --out upload-check.csv
 python audit.py ./exports --require-transparent-png --out cutout-check.csv
 python audit.py ./exports --source ./originals --require-transparent-png --out delivery-check.csv
 python audit.py ./exports --source ./originals --match-source-size --out size-check.csv
+python audit.py ./exports --source ./originals --fail-on-issues --out final-check.csv
 python -m unittest -v
 ```
 
@@ -38,6 +39,10 @@ The existing per-file checks still apply and their flags combine with these deli
 
 Add `--match-source-size` alongside `--source` when the delivery must retain the originals' width and height. The audit compares decoded, displayed dimensions after EXIF orientation is applied on both sides. A uniquely matched, readable pair with different dimensions is flagged `size-mismatch`, even if the export passes the minimum dimension checks. If the matched source cannot be decoded, the export is flagged `unreadable-source`. Missing, unexpected, ambiguous or unreadable exports are not compared. Other flags are preserved. This option is not a visual similarity or image-quality check.
 
+### Use the audit as a pass/fail check
+
+By default, a successfully written CSV returns exit status `0` even if some rows are flagged. Add `--fail-on-issues` when another script needs to know whether the delivery actually passed. The CSV is always written first (unless an argument or file-writing error prevents it). With this option, exit status `1` means one or more report rows are not `ok`, or the report contains no image rows at all. Exit status `0` means a nonempty report with every row `ok`. Invalid arguments still return `2` and do not create a report. Existing reports are never overwritten. The exit code checks only the configured technical requirements, not subjective visual quality.
+
 ## Practice
 
 1. Explain why an image can have a large file size but low resolution.
@@ -45,6 +50,7 @@ Add `--match-source-size` alongside `--source` when the delivery must retain the
 3. Predict the status of a fully opaque RGBA image, a solid subject on a transparent canvas, and a completely transparent PNG. Explain why having an alpha channel is not sufficient.
 4. Explain why two folders can have the same number of images but still be an incomplete delivery. Try comparing relative paths using sets; why would comparing only the filename stem be unsafe?
 5. Explain why a 1200 × 1200 export can pass a 1080 × 1080 minimum but fail against a 2000 × 1500 source. Then try the dimension check on a synthetic image pair.
-6. Compare the output with three images you created yourself.
+6. Explain why successfully saving a CSV is not the same as passing a delivery check. Try a strict run with an expected export missing, then open the report even though the exit status is `1`.
+7. Compare the output with three images you created yourself.
 
 Development note: implementation, improvements and tests have been developed with AI assistance for learning.

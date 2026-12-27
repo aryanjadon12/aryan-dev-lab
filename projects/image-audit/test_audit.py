@@ -245,5 +245,70 @@ class ImageAuditTests(unittest.TestCase):
             self.assertEqual(report.read_bytes(), before)
 
 
+    def test_cli_fail_on_issues_preserves_missing_export_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, exports = root / "source", root / "exports"
+            source.mkdir()
+            exports.mkdir()
+            Image.new("RGB", (32, 32)).save(source / "present.jpg")
+            Image.new("RGB", (32, 32)).save(source / "missing.jpg")
+            Image.new("RGB", (32, 32)).save(exports / "present.png")
+            report = root / "strict.csv"
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(exports), "--min-width", "32", "--min-height", "32",
+                       "--source", str(source), "--fail-on-issues", "--out", str(report)]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("1 flagged report row", result.stderr)
+            with report.open(newline="", encoding="utf-8") as handle:
+                self.assertEqual([(r["file"], r["status"]) for r in csv.DictReader(handle)],
+                                 [("missing.png", "missing"), ("present.png", "ok")])
+
+    def test_cli_fail_on_issues_clean_and_flagged_rows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            Image.new("RGB", (32, 32)).save(root / "sample.png")
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(root), "--min-width", "32", "--min-height", "32"]
+            for name, flags, expected in (
+                ("clean", ["--fail-on-issues"], 0),
+                ("default", ["--max-bytes", "1"], 0),
+                ("strict", ["--max-bytes", "1", "--fail-on-issues"], 1),
+            ):
+                with self.subTest(name=name):
+                    report = root / f"{name}.csv"
+                    result = subprocess.run(command + flags + ["--out", str(report)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected)
+                    with report.open(newline="", encoding="utf-8") as handle:
+                        self.assertEqual(next(csv.DictReader(handle))["status"],
+                                         "ok" if name == "clean" else "large")
+
+    def test_cli_fail_on_issues_empty_report_and_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")), str(root)]
+            for name, flags, expected in (
+                ("empty-default", [], 0),
+                ("empty-strict", ["--fail-on-issues"], 1),
+                ("invalid", ["--fail-on-issues", "--min-width", "0"], 2),
+            ):
+                with self.subTest(name=name):
+                    report = root / f"{name}.csv"
+                    result = subprocess.run(command + flags + ["--out", str(report)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected)
+                    if name == "invalid":
+                        self.assertFalse(report.exists())
+                    else:
+                        with report.open(newline="", encoding="utf-8") as handle:
+                            reader = csv.DictReader(handle)
+                            self.assertEqual(list(reader), [])
+                            self.assertEqual(reader.fieldnames,
+                                             ["file", "width", "height", "format", "bytes", "status"])
+                        if name == "empty-strict":
+                            self.assertIn("no image report rows", result.stderr)
+
 if __name__ == "__main__":
     unittest.main()
