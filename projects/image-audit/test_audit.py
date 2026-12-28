@@ -310,5 +310,78 @@ class ImageAuditTests(unittest.TestCase):
                         if name == "empty-strict":
                             self.assertIn("no image report rows", result.stderr)
 
+    def test_exact_dimensions_are_not_just_minimums(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for filename, size in (
+                ("exact.png", (2048, 2048)),
+                ("wide.png", (2200, 2048)),
+                ("short.png", (2048, 2047)),
+            ):
+                Image.new("RGB", size).save(root / filename)
+            def statuses(rows):
+                return {row["file"]: row["status"] for row in rows}
+            self.assertEqual(statuses(inspect_images(root, 2048, 2048)), {
+                "exact.png": "ok", "wide.png": "ok", "short.png": "small",
+            })
+            self.assertEqual(statuses(inspect_images(root, 1, 1, exact_size=(2048, 2048))), {
+                "exact.png": "ok", "wide.png": "wrong-dimensions", "short.png": "wrong-dimensions",
+            })
+            self.assertEqual(statuses(inspect_images(root, 2048, 2048, exact_size=(2048, 2048)))["short.png"],
+                             "small;wrong-dimensions")
+
+    def test_exact_size_uses_displayed_orientation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = Image.new("RGB", (80, 60))
+            exif = image.getexif()
+            exif[274] = 6
+            image.save(root / "rotated.jpg", exif=exif)
+            row = next(inspect_images(root, 1, 1, exact_size=(60, 80)))
+            self.assertEqual((row["width"], row["height"], row["status"]), (60, 80, "ok"))
+            row = next(inspect_images(root, 1, 1, exact_size=(80, 60)))
+            self.assertEqual(row["status"], "wrong-dimensions")
+
+    def test_cli_exact_size_and_strict_exit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            Image.new("RGB", (32, 48)).save(root / "exact.png")
+            Image.new("RGB", (33, 48)).save(root / "wide.png")
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")), str(root)]
+            cases = [
+                ("legacy", [], 0, ["small", "small"]),
+                ("exact", ["--exact-size", "32", "48"], 0, ["ok", "wrong-dimensions"]),
+                ("strict", ["--exact-size", "32", "48", "--fail-on-issues"], 1,
+                 ["ok", "wrong-dimensions"]),
+                ("combined", ["--exact-size", "32", "48", "--min-width", "34"], 0,
+                 ["small", "small;wrong-dimensions"]),
+            ]
+            for name, flags, expected, statuses in cases:
+                with self.subTest(name=name):
+                    report = root / f"{name}.csv"
+                    result = subprocess.run(command + flags + ["--out", str(report)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected)
+                    with report.open(newline="", encoding="utf-8") as handle:
+                        self.assertEqual([r["status"] for r in csv.DictReader(handle)], statuses)
+            (root / "wide.png").unlink()
+            result = subprocess.run(command + ["--exact-size", "32", "48", "--fail-on-issues",
+                                               "--out", str(root / "clean.csv")],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+
+    def test_cli_exact_size_rejects_invalid_dimensions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / "audit.csv"
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")), str(root),
+                       "--out", str(report), "--exact-size"]
+            for dimensions in (["0", "48"], ["32", "-1"], ["32"], ["foo", "48"]):
+                with self.subTest(dimensions=dimensions):
+                    result = subprocess.run(command + dimensions, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertFalse(report.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

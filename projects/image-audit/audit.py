@@ -11,7 +11,8 @@ FIELDS = ("file", "width", "height", "format", "bytes", "status")
 
 
 def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int | None = None,
-                   require_transparent_png: bool = False):
+                   require_transparent_png: bool = False,
+                   exact_size: tuple[int, int] | None = None):
     """Yield a report row for each image, including unreadable files."""
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
@@ -28,6 +29,8 @@ def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int |
                 flags = []
                 if width < min_width or height < min_height:
                     flags.append("small")
+                if exact_size is not None and (width, height) != exact_size:
+                    flags.append("wrong-dimensions")
                 if max_bytes is not None and row["bytes"] > max_bytes:
                     flags.append("large")
                 if require_transparent_png:
@@ -85,8 +88,10 @@ def compare_delivery(source_root: Path, rows, match_source_size: bool = False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--min-width", type=int, default=1080)
-    parser.add_argument("--min-height", type=int, default=1080)
+    parser.add_argument("--min-width", type=int, help="Minimum width (default 1080 unless exact size is set)")
+    parser.add_argument("--min-height", type=int, help="Minimum height (default 1080 unless exact size is set)")
+    parser.add_argument("--exact-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
+                        help="Require these exact displayed pixel dimensions")
     parser.add_argument("--max-bytes", type=int, help="Flag readable images larger than this byte limit")
     parser.add_argument("--require-transparent-png", action="store_true",
                         help="Flag non-PNG, fully opaque or fully transparent images")
@@ -108,14 +113,20 @@ def main():
         source, delivery = args.source.resolve(), args.directory.resolve()
         if source == delivery or source in delivery.parents or delivery in source.parents:
             parser.error("source and export directories must be separate and non-overlapping")
-    if min(args.min_width, args.min_height) < 1:
+    exact_size = tuple(args.exact_size) if args.exact_size is not None else None
+    if exact_size is not None and min(exact_size) < 1:
+        parser.error("exact dimensions must be positive")
+    default_minimum = 1 if exact_size is not None else 1080
+    min_width = args.min_width if args.min_width is not None else default_minimum
+    min_height = args.min_height if args.min_height is not None else default_minimum
+    if min(min_width, min_height) < 1:
         parser.error("minimum dimensions must be positive")
     if args.max_bytes is not None and args.max_bytes < 1:
         parser.error("maximum file size must be positive")
     if args.out.suffix.lower() != ".csv":
         parser.error("output must be a CSV file")
-    rows = list(inspect_images(args.directory, args.min_width, args.min_height, args.max_bytes,
-                               args.require_transparent_png))
+    rows = list(inspect_images(args.directory, min_width, min_height, args.max_bytes,
+                               args.require_transparent_png, exact_size))
     export_count = len(rows)
     if args.source is not None:
         rows = list(compare_delivery(args.source, rows, args.match_source_size))
