@@ -7,12 +7,14 @@ from pathlib import Path
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tiff", ".tif", ".bmp"}
+ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP", "TIFF", "BMP")
 FIELDS = ("file", "width", "height", "format", "bytes", "status")
 
 
 def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int | None = None,
                    require_transparent_png: bool = False,
-                   exact_size: tuple[int, int] | None = None):
+                   exact_size: tuple[int, int] | None = None,
+                   allowed_formats: set[str] | None = None):
     """Yield a report row for each image, including unreadable files."""
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
@@ -33,6 +35,8 @@ def inspect_images(root: Path, min_width: int, min_height: int, max_bytes: int |
                     flags.append("wrong-dimensions")
                 if max_bytes is not None and row["bytes"] > max_bytes:
                     flags.append("large")
+                if allowed_formats is not None and row["format"] not in allowed_formats:
+                    flags.append("wrong-format")
                 if require_transparent_png:
                     if path.suffix.lower() != ".png" or original.format != "PNG":
                         flags.append("not-png")
@@ -93,6 +97,8 @@ def main():
     parser.add_argument("--exact-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
                         help="Require these exact displayed pixel dimensions")
     parser.add_argument("--max-bytes", type=int, help="Flag readable images larger than this byte limit")
+    parser.add_argument("--allowed-format", nargs="+", type=str.upper, choices=ALLOWED_FORMATS,
+                        help="Require one of these actual decoded formats (not filename extensions)")
     parser.add_argument("--require-transparent-png", action="store_true",
                         help="Flag non-PNG, fully opaque or fully transparent images")
     parser.add_argument("--source", type=Path,
@@ -125,8 +131,9 @@ def main():
         parser.error("maximum file size must be positive")
     if args.out.suffix.lower() != ".csv":
         parser.error("output must be a CSV file")
+    allowed_formats = set(args.allowed_format) if args.allowed_format is not None else None
     rows = list(inspect_images(args.directory, min_width, min_height, args.max_bytes,
-                               args.require_transparent_png, exact_size))
+                               args.require_transparent_png, exact_size, allowed_formats))
     export_count = len(rows)
     if args.source is not None:
         rows = list(compare_delivery(args.source, rows, args.match_source_size))

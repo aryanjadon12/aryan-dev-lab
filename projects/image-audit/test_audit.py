@@ -382,6 +382,62 @@ class ImageAuditTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertFalse(report.exists())
 
+    def test_allowed_formats_use_decoded_content(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = Image.new("RGB", (32, 32))
+            image.save(root / "photo.jpg", format="JPEG")
+            image.save(root / "photo.png", format="PNG")
+            image.save(root / "fake.jpg", format="BMP")
+            image.save(root / "renamed.jpg", format="PNG")
+            (root / "corrupt.jpg").write_bytes(b"invalid")
+            rows = {r["file"]: r for r in inspect_images(
+                root, 1, 1, allowed_formats={"JPEG", "PNG"})}
+            self.assertEqual({name: r["status"] for name, r in rows.items()}, {
+                "corrupt.jpg": "unreadable", "fake.jpg": "wrong-format",
+                "photo.jpg": "ok", "photo.png": "ok", "renamed.jpg": "ok",
+            })
+            self.assertEqual(rows["fake.jpg"]["format"], "BMP")
+            self.assertEqual(rows["renamed.jpg"]["format"], "PNG")
+            default = {r["file"]: r["status"] for r in inspect_images(root, 1, 1)}
+            self.assertEqual(default["fake.jpg"], "ok")
+            combined = {r["file"]: r["status"] for r in inspect_images(
+                root, 33, 1, allowed_formats={"PNG"})}
+            self.assertEqual(combined["photo.jpg"], "small;wrong-format")
+
+    def test_cli_allowed_formats_and_strict_reports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            Image.new("RGB", (32, 32)).save(root / "fake.jpg", format="BMP")
+            Image.new("RGB", (32, 32)).save(root / "real.png")
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(root), "--exact-size", "32", "32", "--fail-on-issues"]
+            for name, flags, exit_code, statuses in (
+                ("default", [], 0, ["ok", "ok"]),
+                ("restricted", ["--allowed-format", "jpeg", "png"], 1,
+                 ["wrong-format", "ok"]),
+                ("both", ["--allowed-format", "BMP", "PNG"], 0, ["ok", "ok"]),
+            ):
+                with self.subTest(name=name):
+                    report = root / f"{name}.csv"
+                    result = subprocess.run(command + flags + ["--out", str(report)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, exit_code)
+                    with report.open(newline="", encoding="utf-8") as handle:
+                        self.assertEqual([r["status"] for r in csv.DictReader(handle)], statuses)
+
+    def test_cli_allowed_formats_rejects_invalid_or_missing_values(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / "audit.csv"
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(root), "--out", str(report), "--allowed-format"]
+            for values in ([], ["GIF"], ["JPEG", "invalid"]):
+                with self.subTest(values=values):
+                    result = subprocess.run(command + values, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertFalse(report.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
