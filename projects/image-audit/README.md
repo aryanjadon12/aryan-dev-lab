@@ -16,6 +16,7 @@ python audit.py ./exports --source ./originals --match-source-size --out size-ch
 python audit.py ./exports --source ./originals --fail-on-issues --out final-check.csv
 python audit.py ./images --exact-size 2048 2048 --fail-on-issues --out exact-check.csv
 python audit.py ./images --exact-size 2048 2048 --allowed-format JPEG PNG --fail-on-issues --out listing-check.csv
+python audit.py ./images --expected-count 15 --allowed-format JPEG PNG --fail-on-issues --out batch-check.csv
 python -m unittest -v
 ```
 
@@ -53,9 +54,15 @@ Use `--allowed-format JPEG PNG` when the delivery permits only JPEG or PNG. The 
 
 This check applies to files with recognized image suffixes and does not verify extension-to-format agreement (a real PNG named .jpg can pass if PNG is allowed). Use appropriate filename extensions when exporting. It does not convert images. Combine with exact dimensions and strict mode for marketplace delivery checks.
 
+### Check the expected batch count
+
+Use `--expected-count 15` when an agreed delivery contains exactly 15 images. The target must be a positive integer. The count includes every audited file with a recognized image suffix, even unreadable files, and excludes non-image files. When `--source` adds rows for missing exports, those extra report rows do not count as actual files.
+
+After saving the normal per-file CSV, the CLI prints the expected and observed counts; mismatches go to standard error. In normal report-only mode a mismatch still returns 0 if the CSV was saved; with `--fail-on-issues` it returns 1. A matching count does not override per-file failures or prove that the right images were delivered. For PNG source matching use `--source` as well.
+
 ### Use the audit as a pass/fail check
 
-By default, a successfully written CSV returns exit status `0` even if some rows are flagged. Add `--fail-on-issues` when another script needs to know whether the delivery actually passed. The CSV is always written first (unless an argument or file-writing error prevents it). With this option, exit status `1` means one or more report rows are not `ok`, or the report contains no image rows at all. Exit status `0` means a nonempty report with every row `ok`. Invalid arguments still return `2` and do not create a report. Existing reports are never overwritten. The exit code checks only the configured technical requirements, not subjective visual quality.
+By default, a successfully written CSV returns exit status `0` even if some rows are flagged. Add `--fail-on-issues` when another script needs to know whether the delivery actually passed. The CSV is always written first (unless an argument or file-writing error prevents it). With this option, exit status `1` means one or more report rows are not `ok`, the report contains no image rows, or the configured expected count does not match. Exit status `0` means a nonempty report with every row `ok` and any configured count matching. Invalid arguments still return `2` and do not create a report. Existing reports are never overwritten. The exit code checks only the configured technical requirements, not subjective visual quality.
 
 ## Practice
 
@@ -67,6 +74,7 @@ By default, a successfully written CSV returns exit status `0` even if some rows
 6. Explain why successfully saving a CSV is not the same as passing a delivery check. Try a strict run with an expected export missing, then open the report even though the exit status is `1`.
 7. Which of 2048 × 2048, 2200 × 2048 and 2048 × 2047 passes a minimum of 2048 on both axes but fails an exact-size requirement? Predict the report statuses before running the command.
 8. Save a BMP, rename it to .jpg, and predict the report with and without `--allowed-format JPEG PNG`. Why does renaming not convert the image?
-9. Compare the output with three images you created yourself.
+9. An order requires 15 images; all 14 delivered images are valid. Predict the strict exit code with and without the expected-count option. In C, use a loop over `int ok[] = {1, 1, 0}` to count passing files and explain why having all three files is not enough.
+10. Compare the output with three images you created yourself.
 
 Development note: implementation, improvements and tests have been developed with AI assistance for learning.

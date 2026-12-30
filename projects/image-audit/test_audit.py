@@ -438,6 +438,91 @@ class ImageAuditTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertFalse(report.exists())
 
+    def test_cli_expected_count_boundary_and_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = Image.new("RGB", (32, 32))
+            for i in range(15):
+                image.save(root / f"{i:02}.jpg")
+            (root / "notes.txt").write_text("not an image")
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(root), "--exact-size", "32", "32"]
+            for name, expected, strict, exit_code in (
+                ("exact", 15, True, 0),
+                ("too-few", 16, True, 1),
+                ("too-many", 14, True, 1),
+                ("report-only", 16, False, 0),
+                ("default", None, True, 0),
+            ):
+                with self.subTest(name=name):
+                    flags = [] if expected is None else ["--expected-count", str(expected)]
+                    if strict:
+                        flags.append("--fail-on-issues")
+                    report = root / f"{name}.csv"
+                    result = subprocess.run(command + flags + ["--out", str(report)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, exit_code)
+                    if expected is not None:
+                        output = result.stdout if expected == 15 else result.stderr
+                        self.assertIn(f"Expected {expected} image files; found 15.", output)
+                    else:
+                        self.assertNotIn("Expected", result.stdout + result.stderr)
+                    with report.open(newline="", encoding="utf-8") as handle:
+                        rows = list(csv.DictReader(handle))
+                    self.assertEqual(len(rows), 15)
+                    self.assertTrue(all(row["status"] == "ok" for row in rows))
+
+    def test_cli_expected_count_does_not_replace_quality_checks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for i in range(14):
+                Image.new("RGB", (32, 32)).save(root / f"{i:02}.jpg")
+            (root / "bad.jpg").write_bytes(b"invalid")
+            report = root / "audit.csv"
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("audit.py")),
+                 str(root), "--exact-size", "32", "32", "--expected-count", "15",
+                 "--fail-on-issues", "--out", str(report)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Count matches: Expected 15 image files; found 15.", result.stdout)
+            self.assertIn("1 flagged report row", result.stderr)
+            with report.open(newline="", encoding="utf-8") as handle:
+                self.assertEqual([r["status"] for r in csv.DictReader(handle)],
+                                 ["ok"] * 14 + ["unreadable"])
+
+    def test_cli_expected_count_counts_exports_not_missing_report_rows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, exports = root / "source", root / "exports"
+            source.mkdir()
+            exports.mkdir()
+            for name in ("a", "b"):
+                Image.new("RGB", (32, 32)).save(source / f"{name}.jpg")
+            Image.new("RGB", (32, 32)).save(exports / "a.png")
+            report = root / "audit.csv"
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("audit.py")),
+                 str(exports), "--source", str(source), "--exact-size", "32", "32",
+                 "--expected-count", "2", "--fail-on-issues", "--out", str(report)],
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Expected 2 image files; found 1.", result.stderr)
+            with report.open(newline="", encoding="utf-8") as handle:
+                self.assertEqual([row["status"] for row in csv.DictReader(handle)],
+                                 ["ok", "missing"])
+
+    def test_cli_expected_count_validates_positive_integer(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / "audit.csv"
+            command = [sys.executable, str(Path(__file__).with_name("audit.py")),
+                       str(root), "--out", str(report), "--expected-count"]
+            for value in ("0", "-1", "1.5", "abc"):
+                with self.subTest(value=value):
+                    result = subprocess.run(command + [value], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertFalse(report.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

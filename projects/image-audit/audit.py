@@ -105,8 +105,10 @@ def main():
                         help="Compare exports with the PNG filenames expected from this source folder")
     parser.add_argument("--match-source-size", action="store_true",
                         help="Compare displayed dimensions with each uniquely matched source (requires --source)")
+    parser.add_argument("--expected-count", type=int,
+                        help="Require this many audited image files in the export folder")
     parser.add_argument("--fail-on-issues", action="store_true",
-                        help="Exit 1 after writing the report if any row is flagged or there are no rows")
+                        help="Exit 1 after writing the report for flagged rows, an empty report or count mismatch")
     parser.add_argument("--out", type=Path, default=Path("audit.csv"))
     args = parser.parse_args()
     if not args.directory.is_dir():
@@ -129,6 +131,8 @@ def main():
         parser.error("minimum dimensions must be positive")
     if args.max_bytes is not None and args.max_bytes < 1:
         parser.error("maximum file size must be positive")
+    if args.expected_count is not None and args.expected_count < 1:
+        parser.error("expected count must be positive")
     if args.out.suffix.lower() != ".csv":
         parser.error("output must be a CSV file")
     allowed_formats = set(args.allowed_format) if args.allowed_format is not None else None
@@ -149,6 +153,13 @@ def main():
         print(f"Checked {export_count} exports; {len(rows)} report rows. Report: {args.out}")
     else:
         print(f"Checked {len(rows)} images. Report: {args.out}")
+    count_mismatch = args.expected_count is not None and export_count != args.expected_count
+    if args.expected_count is not None:
+        message = f"Expected {args.expected_count} image files; found {export_count}."
+        if count_mismatch:
+            print(f"Count mismatch: {message}", file=sys.stderr)
+        else:
+            print(f"Count matches: {message}")
     if args.fail_on_issues:
         flagged_count = sum(row["status"] != "ok" for row in rows)
         if not rows:
@@ -156,6 +167,8 @@ def main():
             return 1
         if flagged_count:
             print(f"Audit failed: {flagged_count} flagged report row(s).", file=sys.stderr)
+            return 1
+        if count_mismatch:
             return 1
     return 0
 
