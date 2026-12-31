@@ -523,6 +523,26 @@ class ImageAuditTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertFalse(report.exists())
 
+    def test_delivery_demo_reports_expected_failure_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / "demo"
+            command = [sys.executable, str(Path(__file__).with_name("demo_delivery.py")),
+                       str(folder)]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Audit exit status: 1", result.stdout)
+            self.assertIn("Expected 4 image files; found 3.", result.stderr)
+            self.assertEqual(len(list((folder / "exports").glob("*.png"))), 3)
+            report = folder / "delivery.csv"
+            with report.open(newline="", encoding="utf-8") as handle:
+                self.assertEqual({row["file"]: row["status"] for row in csv.DictReader(handle)},
+                                 {"clean.png": "ok", "flattened.png": "opaque",
+                                  "missing.png": "missing", "sliver.png": "ok"})
+            before = report.read_bytes()
+            repeated = subprocess.run(command, capture_output=True)
+            self.assertEqual(repeated.returncode, 2)
+            self.assertEqual(report.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

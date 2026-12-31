@@ -64,6 +64,33 @@ After saving the normal per-file CSV, the CLI prints the expected and observed c
 
 By default, a successfully written CSV returns exit status `0` even if some rows are flagged. Add `--fail-on-issues` when another script needs to know whether the delivery actually passed. The CSV is always written first (unless an argument or file-writing error prevents it). With this option, exit status `1` means one or more report rows are not `ok`, the report contains no image rows, or the configured expected count does not match. Exit status `0` means a nonempty report with every row `ok` and any configured count matching. Invalid arguments still return `2` and do not create a report. Existing reports are never overwritten. The exit code checks only the configured technical requirements, not subjective visual quality.
 
+## End-to-end delivery example
+
+From the project directory, after installing Pillow, create a new synthetic demo folder:
+
+```sh
+python demo_delivery.py ./demo
+```
+
+Choose a nonexistent folder name each time; the demo will not overwrite existing directories. It creates four 1200 × 1200 JPEG originals and three PNG exports, then runs the real audit CLI with source matching, source dimensions, transparency, count and strict mode. No client images are used.
+
+Expected report:
+
+| Export | Status | Explanation |
+| --- | --- | --- |
+| clean.png | ok | Colored shape on a transparent canvas. |
+| flattened.png | opaque | Alpha is 255 everywhere. |
+| missing.png | missing | No corresponding export exists. |
+| sliver.png | ok | One transparent pixel, although the rest of the background remains. |
+
+The audit reports three actual exports, four CSV rows, a count mismatch and two flagged rows; the audit exit status is 1. The **demo script** returns 0 if that intentionally failing result is reproduced correctly. Open `demo/delivery.csv` and compare the images on light and dark backgrounds. The one-pixel example shows why alpha extrema alone cannot prove that a background was correctly removed. Manual edge and background inspection is still necessary.
+
+To rerun only the audit against the same fixtures, choose a fresh CSV filename:
+
+```sh
+python audit.py ./demo/exports --source ./demo/originals --match-source-size --require-transparent-png --expected-count 4 --fail-on-issues --out ./demo/recheck.csv
+```
+
 ## Practice
 
 1. Explain why an image can have a large file size but low resolution.
@@ -75,6 +102,7 @@ By default, a successfully written CSV returns exit status `0` even if some rows
 7. Which of 2048 × 2048, 2200 × 2048 and 2048 × 2047 passes a minimum of 2048 on both axes but fails an exact-size requirement? Predict the report statuses before running the command.
 8. Save a BMP, rename it to .jpg, and predict the report with and without `--allowed-format JPEG PNG`. Why does renaming not convert the image?
 9. An order requires 15 images; all 14 delivered images are valid. Predict the strict exit code with and without the expected-count option. In C, use a loop over `int ok[] = {1, 1, 0}` to count passing files and explain why having all three files is not enough.
-10. Compare the output with three images you created yourself.
+10. Before running the delivery demo, predict why four CSV rows can represent only three actual exports, and why a single transparent pixel can pass the alpha check. Verify your prediction.
+11. Compare the output with three images you created yourself.
 
 Development note: implementation, improvements and tests have been developed with AI assistance for learning.
