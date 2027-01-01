@@ -7,6 +7,7 @@ A learning portfolio focused on practical Python, software engineering, and AI-a
 | Project | What it does |
 | --- | --- |
 | [Image Audit](projects/image-audit/README.md) | Inspects a folder of images and exports a CSV quality checklist. |
+| [Portfolio Catalog](projects/portfolio-catalog/README.md) | Tracks sample assets and publishing status in a local SQLite database. |
 
 ## How this lab works
 
