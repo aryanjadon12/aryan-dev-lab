@@ -95,6 +95,77 @@ class CatalogTests(unittest.TestCase):
                 conn.execute("UPDATE assets SET status = 'unknown' WHERE id = 1")
         self.assertEqual(self.rows()[0]["status"], "ready")
 
+    def test_platform_states_are_independent(self):
+        self.add()
+        self.add("second.png")
+        self.run_cli("mark-posted", "1", "--platform", "freelancer")
+        self.assertEqual([r["id"] for r in self.rows("--platform", "freelancer",
+                                                     "--status", "posted")], [1])
+        self.assertEqual([r["id"] for r in self.rows("--platform", "fiverr",
+                                                     "--status", "ready")], [1, 2])
+        self.assertEqual(self.rows("--platform", "upwork", "--status", "posted"), [])
+        self.run_cli("mark-posted", "1", "--platform", "fiverr")
+        self.assertEqual(self.rows("--platform", "fiverr")[0], {
+            "id": 1, "filename": "sample.png", "category": "product",
+            "status": "posted", "platform": "fiverr",
+        })
+        self.assertEqual(self.rows()[0]["status"], "ready")
+
+    def test_platform_mark_is_idempotent(self):
+        self.add()
+        self.run_cli("mark-posted", "1", "--platform", "upwork")
+        self.run_cli("mark-posted", "1", "--platform", "upwork")
+        with sqlite3.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT * FROM postings").fetchall(),
+                             [(1, "upwork")])
+        self.assertEqual(self.rows("--platform", "upwork", "--status", "ready"), [])
+
+    def test_platform_missing_asset(self):
+        self.add()
+        run = self.run_cli("mark-posted", "999", "--platform", "fiverr", expected=1)
+        self.assertIn("not found", run.stderr)
+        self.assertEqual(self.rows("--platform", "fiverr", "--status", "posted"), [])
+
+    def test_invalid_platform(self):
+        self.run_cli("list", "--platform", "unknown", expected=2)
+        self.run_cli("mark-posted", "1", "--platform", "unknown", expected=2)
+        self.assertFalse(self.db.exists())
+
+    def test_postings_constraints(self):
+        self.add()
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            for params in [(99, "fiverr"), (1, "unknown")]:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("INSERT INTO postings VALUES (?, ?)", params)
+
+    def test_legacy_database_preserved_without_guessing_platform(self):
+        # Recreate the original schema without any postings table.
+        with sqlite3.connect(self.db) as conn:
+            conn.executescript("""
+                CREATE TABLE assets (
+                    id INTEGER PRIMARY KEY, filename TEXT NOT NULL UNIQUE,
+                    category TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'ready'
+                        CHECK (status IN ('ready', 'posted'))
+                );
+                INSERT INTO assets VALUES (1, 'legacy.png', 'product', 'posted');
+                INSERT INTO assets VALUES (2, 'new.png', 'storefront', 'ready');
+            """)
+        old = [
+            {"id": 1, "filename": "legacy.png", "category": "product",
+             "status": "posted"},
+            {"id": 2, "filename": "new.png", "category": "storefront",
+             "status": "ready"},
+        ]
+        self.assertEqual(self.rows(), old)
+        for platform in ("fiverr", "upwork", "freelancer"):
+            self.assertEqual(self.rows("--platform", platform, "--status", "posted"), [])
+        self.run_cli("mark-posted", "1", "--platform", "freelancer")
+        self.assertEqual(self.rows(), old)
+        self.run_cli("mark-posted", "2")
+        self.assertEqual(self.rows("--platform", "fiverr", "--status", "posted"), [])
+
 
 if __name__ == "__main__":
     unittest.main()
